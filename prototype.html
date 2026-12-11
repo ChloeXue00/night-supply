@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜间补给站｜本地合成原型</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101916;color:#ecf4ed;--line:#34463e;--muted:#b3c6bb;--open:#9de2ba;--unknown:#f1d591}
+*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:clamp(16px,4vw,44px)}h1{font-size:clamp(34px,6vw,62px);letter-spacing:-.05em;margin:8px 0}h2{font-size:20px;margin:0 0 12px}p{line-height:1.55;margin:0 0 12px;color:var(--muted)}
+.notice{color:var(--unknown);font-weight:650;font-size:14px}header{margin-bottom:24px}
+fieldset{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;border:1px solid var(--line);border-radius:14px;padding:12px 16px 16px;margin:0 0 20px}legend{padding:0 7px;color:var(--muted)}label{display:grid;gap:6px;font-size:14px}
+select,button{font:inherit;color:inherit;background:#213128;border:1px solid var(--line);border-radius:8px;padding:9px;cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid var(--unknown);outline-offset:2px}
+.layout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
+.panel{background:#18241e;border:1px solid var(--line);border-radius:16px;padding:16px}
+.map{position:relative;height:270px;border-radius:12px;background:repeating-linear-gradient(90deg,transparent 0 20%,#314138 20% 21%),repeating-linear-gradient(0deg,#202d26 0 25%,#314138 25% 27%);margin-bottom:10px}
+.map .pin{position:absolute;transform:translate(-50%,-50%);border-radius:100%;padding:0;width:36px;height:36px;font-weight:700;border:2px solid currentColor}
+.map .pin[aria-pressed=true]{outline:2px solid #fff;outline-offset:3px}.map .origin{position:absolute;transform:translate(-50%,-50%);font-size:22px;color:#e9ebff}
+.open{color:var(--open)}.unknown,.no-route{color:var(--unknown)}.closed,.outside{color:var(--muted)}
+ul{list-style:none;padding:0;margin:12px 0}li+li{margin-top:7px}.result{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;font-size:14px}.result[aria-pressed=true]{border-color:var(--open)}
+#detail{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}#detail p:last-child, .panel>p:last-child{margin-bottom:0}
+#comparison{margin-top:16px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}td,th{padding:10px 6px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}caption{text-align:left;color:var(--muted);padding-bottom:6px}
+@media(max-width:720px){.layout{grid-template-columns:1fr}fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <p class="notice">本地原型 · 合成数据 · 不可用于出行或交件</p>
+  <h1>夜间补给站</h1>
+  <p>比较从不同公共出口出发，能在步行预算内抵达的补给点。</p>
+</header>
+<fieldset>
+  <legend>补给条件</legend>
+  <label>公共起点<select id="origin"><option value="north">示例北口</option><option value="south">示例南口</option><option value="east">示例东口</option></select></label>
+  <label>夜间出发<select id="departure"><option value="1350">22:30</option><option value="1470">次日 00:30</option><option value="1560">次日 02:00</option></select></label>
+  <label>步行预算<select id="budget"><option value="5">5 分钟</option><option value="10" selected>10 分钟</option><option value="15">15 分钟</option></select></label>
+  <label>设施类别<select id="category"><option value="all">全部设施</option><option>便利店</option><option>公共卫生间</option><option>休息点</option></select></label>
+</fieldset>
+<div class="layout">
+  <section class="panel">
+    <h2>示例街区</h2>
+    <div class="map" id="map" aria-label="合成街区示意图"></div>
+    <p>◆ 当前起点。圆形标记与列表编号相同。</p>
+  </section>
+  <section class="panel" aria-labelledby="results-title">
+    <h2 id="results-title">补给点</h2>
+    <p id="summary" role="status"></p>
+    <ul id="results"></ul>
+    <div id="detail" aria-live="polite"></div>
+  </section>
+</div>
+<section class="panel" id="comparison">
+  <h2>比较起点</h2>
+  <table>
+    <caption>按当前出发时刻、步行预算和设施类别比较</caption>
+    <thead><tr><th scope="col">公共起点</th><th scope="col">可用</th><th scope="col">待核验</th><th scope="col">无路径</th></tr></thead>
+    <tbody id="compare"></tbody>
+  </table>
+</section>
+</main>
+<script>
+const origins = {
+  north: { name: '示例北口', x: 24, y: 17 },
+  south: { name: '示例南口', x: 27, y: 80 },
+  east: { name: '示例东口', x: 84, y: 52 },
+};
+const sites = [
+  { id: '1', name: '示例全天便利店', type: '便利店', x: 51, y: 17, minutes: { north: 6, south: 14, east: 9 }, hours: '全天开放', interval: [0, 1440] },
+  { id: '2', name: '示例街角卫生间', type: '公共卫生间', x: 42, y: 63, minutes: { north: 8, south: 4, east: 12 }, hours: '18:00–次日 00:38', interval: [1080, 1478] },
+  { id: '3', name: '示例街边休息点', type: '休息点', x: 72, y: 28, minutes: { north: 10, south: null, east: 5 }, hours: '开放时段缺失', interval: null },
+  { id: '4', name: '示例夜间便利店', type: '便利店', x: 56, y: 79, minutes: { north: 13, south: 6, east: 9 }, hours: '20:00–次日 02:15', interval: [1200, 1575] },
+  { id: '5', name: '示例广场卫生间', type: '公共卫生间', x: 79, y: 79, minutes: { north: null, south: 11, east: 4 }, hours: '07:00–23:00', interval: [420, 1380] },
+];
+const labels = { open: '可用', unknown: '待核验', closed: '抵达时关闭', outside: '超出预算', 'no-route': '无路径' };
+const byId = id => document.getElementById(id);
+let selectedId = null;
+
+function formatTime(minutes) {
+  const hour = Math.floor(minutes / 60) % 24;
+  return (minutes >= 1440 ? '次日 ' : '') + String(hour).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+}
+
+function assess(site, origin, departure, budget) {
+  const minutes = site.minutes[origin];
+  if (minutes === null) return { site, minutes, status: 'no-route' };
+  const arrival = departure + minutes;
+  const window = site.interval;
+  let status = 'unknown';
+  if (minutes > budget) {
+    status = 'outside';
+  } else if (window) {
+    const minuteOfDay = arrival % 1440;
+    const inside = [minuteOfDay, minuteOfDay + 1440].some(time => time >= window[0] && time < window[1]);
+    status = inside ? 'open' : 'closed';
+  }
+  return { site, minutes, arrival, status };
+}
+
+function count(rows, status) {
+  return rows.filter(row => row.status === status).length;
+}
+
+function render() {
+  const origin = byId('origin').value;
+  const departure = Number(byId('departure').value);
+  const budget = Number(byId('budget').value);
+  const category = byId('category').value;
+  const candidates = sites.filter(site => category === 'all' || site.type === category);
+  const rowsAt = key => candidates.map(site => assess(site, key, departure, budget));
+  const order = ['open', 'unknown', 'closed', 'outside', 'no-route'];
+  const rows = rowsAt(origin).sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.minutes - b.minutes);
+  const selected = rows.find(row => row.site.id === selectedId) ?? rows[0];
+  selectedId = selected?.site.id ?? null;
+  const current = origins[origin];
+  byId('summary').textContent = [
+    count(rows, 'open') + ' 处可用',
+    count(rows, 'unknown') + ' 处待核验',
+    count(rows, 'no-route') + ' 处无路径',
+  ].join('，') + (count(rows, 'open') === 0 ? '。当前条件下没有开放证据明确的步行可达点。' : '。');
+  byId('map').innerHTML = '<span class="origin" title="' + current.name + '" style="left:' + current.x + '%;top:' + current.y + '%">◆</span>' +
+    rows.map(({site, status}) => `<button type="button" class="pin ${status}" data-site="${site.id}" aria-label="${site.name}，${labels[status]}" aria-pressed="${site.id === selectedId}" style="left:${site.x}%;top:${site.y}%">${site.id}</button>`).join('');
+  byId('results').innerHTML = rows.map(({site, status, minutes}) => `<li><button type="button" class="result" data-site="${site.id}" aria-pressed="${site.id === selectedId}"><span>${site.id}　${site.name}</span><span class="${status}">${minutes === null ? '' : minutes + ' 分 · '}${labels[status]}</span></button></li>`).join('');
+  if (selected) {
+    const {site, minutes, arrival, status} = selected;
+    byId('detail').innerHTML = `<h2>${site.name}</h2><p>${site.type} · ${labels[status]}</p>
+      <p>${minutes === null ? '该起点的合成路径时间缺失。' : '预计步行 ' + minutes + ' 分钟，' + formatTime(arrival) + ' 抵达。'}开放时段为${site.hours === '开放时段缺失' ? '未知' : site.hours}。</p>
+      <p>${site.interval ? '时段证据来自虚构登记记录。' : '合成样例未配置开放时段证据。'}</p>`;
+  }
+  byId('compare').innerHTML = Object.entries(origins).map(([key, item]) => {
+    const comparison = rowsAt(key);
+    return `<tr><th scope="row">${item.name}${key === origin ? '（当前）' : ''}</th><td>${count(comparison, 'open')}</td><td>${count(comparison, 'unknown')}</td><td>${count(comparison, 'no-route')}</td></tr>`;
+  }).join('');
+}
+
+document.querySelectorAll('select').forEach(select => select.addEventListener('change', render));
+for (const region of ['map', 'results']) {
+  byId(region).addEventListener('click', event => {
+    const button = event.target.closest('[data-site]');
+    if (!button) return;
+    selectedId = button.dataset.site;
+    render();
+    byId(region).querySelector('[data-site="' + selectedId + '"]').focus();
+  });
+}
+render();
+</script>
+</body>
+</html>
